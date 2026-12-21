@@ -121,19 +121,15 @@ The unified viewer can show:
 
 Standalone viewers reuse the same diagnostic log component. Normal updates append only newly received entries instead of clearing and rebuilding the entire log. Auto-scroll moves from the currently rendered content to the latest entry, reducing flicker. When auto-scroll is disabled, the current position is preserved.
 
-Detailed logging also includes:
+**Details** shows a response label and size, not the raw server response. By default the viewer does not enqueue a second copy of the response body in its diagnostic log. The player list itself is unchanged.
 
-- WiiLink `stats.raw.json`
-- WiiLink `groups.raw.json`
-- Wiimmfi `wiimmfi.text.raw`
-
-Raw payload logging is limited to 262,144 characters per response by default. Change the limit with:
+For local troubleshooting only, start a new viewer from the same Command Prompt after setting:
 
 ```cmd
-set MPH_LOG_PAYLOAD_MAX_CHARS=1000000
+set MPH_LOG_RAW_PAYLOAD=1
 ```
 
-Use `0` for no limit. Raw payloads may contain player names, friend codes, PIDs, or other session data, so review copied logs before sharing them publicly.
+Only the exact value `1` enables raw `stats.raw.json`, `groups.raw.json` and `wiimmfi.text.raw` entries. Once enabled, the existing limit is 262,144 characters per response; `MPH_LOG_PAYLOAD_MAX_CHARS` changes that limit (`0` means unlimited) but **does not** turn on capture. Close the viewer, run `set MPH_LOG_RAW_PAYLOAD=` and relaunch to return to metadata only. Raw entries can include names, friend codes and PIDs. Review any diagnostic text before sharing; other stages can still include network or environment details.
 
 ## Project layout
 

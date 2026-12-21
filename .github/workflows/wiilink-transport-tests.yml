@@ -130,9 +130,10 @@ jobs:
           Write-Host "Edge=$edge"
           Write-Host "Chrome=$chrome"
 
-      - name: Test syntax, log UI, direct API, and Chrome or Edge transport
+      - name: Test syntax and log UI (live transports on default-branch pushes or manual runs only)
         shell: powershell
         env:
           MPH_LANG: en
+          MPH_CI_LIVE: ${{ github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref_name == github.event.repository.default_branch) }}
         run: |
-          .\program\tests\Test-WiiLinkTransports.ps1
+          .\program\tests\Test-WiiLinkTransports.ps1 -Offline:($env:MPH_CI_LIVE -ne 'true')
