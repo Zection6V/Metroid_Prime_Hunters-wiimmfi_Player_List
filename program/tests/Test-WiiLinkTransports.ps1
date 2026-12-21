@@ -1,3 +1,5 @@
+param([switch]$Offline)
+
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 
@@ -155,6 +157,11 @@ try {
     try { $singlePanel.Panel.Dispose() } catch {}
 }
 Write-Host 'Diagnostic log UI passed.'
+
+if ($Offline) {
+    Write-Host 'Offline checks passed; live transport checks were not requested.'
+    return
+}
 
 Write-Host '== Direct API integration test =='
 $directStore = New-MphLogStore -Source 'WiiLink'

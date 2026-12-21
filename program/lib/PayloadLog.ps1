@@ -6,7 +6,8 @@
       - 巨大payloadの上限適用
       - RichTextBoxで扱いやすいサイズへの分割
 
-    環境変数 MPH_LOG_PAYLOAD_MAX_CHARS:
+    環境変数 MPH_LOG_RAW_PAYLOAD: 1 の場合だけ本文を記録する。
+    環境変数 MPH_LOG_PAYLOAD_MAX_CHARS（本文記録時のみ）:
       未設定 … 262144文字まで
       0      … 上限なし
       正数   … 指定文字数まで
@@ -42,6 +43,19 @@ function Write-MphPayloadLog {
     if ($ChunkChars -lt 512) { $ChunkChars = 512 }
     if ($ChunkChars -gt 16000) { $ChunkChars = 16000 }
     if ($MaxChars -lt 0) { $MaxChars = Get-MphPayloadLogMaxChars }
+
+    # Details is a display filter, not permission to keep a second copy of the response.
+    if ($env:MPH_LOG_RAW_PAYLOAD -cne '1') {
+        $body = [string]$Content
+        $meta = 'Payload metadata: name={0}; chars={1}; utf8Bytes={2}; loggedChars=0; raw=omitted' -f `
+            $Name, $body.Length, [Text.Encoding]::UTF8.GetByteCount($body)
+        try {
+            $LogQueue.Enqueue(@{
+                    time = [datetime]::Now; source = $Source; level = 'DEBUG'; stage = $Stage; message = $meta
+                })
+        } catch {}
+        return
+    }
 
     $text = if ($null -eq $Content) { '<null>' } else { [string]$Content }
     $originalChars = $text.Length

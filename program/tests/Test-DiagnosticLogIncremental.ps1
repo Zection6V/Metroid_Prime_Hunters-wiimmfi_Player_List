@@ -6,6 +6,8 @@ Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
 . (Join-Path $programDir 'lib\ViewerCommon.ps1')
 . (Join-Path $programDir 'lib\DiagnosticLogView.ps1')
+. (Join-Path $programDir 'lib\LogStore.ps1')
+. (Join-Path $programDir 'lib\PayloadLog.ps1')
 
 function Assert-True {
     param([bool]$Condition, [string]$Message)
@@ -58,6 +60,30 @@ try {
     $filtered = @($third | Select-Object -Last 2)
     Set-DiagnosticLogEntries -LogPanel $panel -Entries $filtered -Theme $theme
     Assert-True ($panel.LastRenderMode -eq 'rebuild') 'Filter or history changes must rebuild the displayed snapshot.'
+
+    Write-Host '== Text shown by Details and copied by the viewer =='
+    $savedRaw = $env:MPH_LOG_RAW_PAYLOAD
+    try {
+        $env:MPH_LOG_RAW_PAYLOAD = $null
+        $store = New-MphLogStore -Source 'WiiLink'
+        $body = '{"name":"SYNTHETIC-PLAYER","fc":"0000-1111-2222","pid":"TEST-PID"}'
+        Write-MphLog -Store $store -Message 'Refresh completed'
+        Write-MphPayloadLog -LogQueue $store.Queue -Source 'WiiLink' -Name 'groups.raw.json' -Content $body -MaxChars 0
+        [void](Receive-MphLogEntries -Store $store)
+        foreach ($details in @($false, $true)) {
+            $panel.Details.Checked = $details
+            $entries = @(Get-MphLogEntries -Stores @($store) -IncludeDebug:$details)
+            Set-DiagnosticLogEntries -LogPanel $panel -Entries $entries -Theme $theme
+            $text = $panel.LogBox.Text
+            Assert-True ($text.Contains('Refresh completed')) 'Normal diagnostics should stay visible.'
+            Assert-True ($text.Contains('groups.raw.json') -eq $details) 'Details toggles metadata only.'
+            foreach ($marker in @('SYNTHETIC-PLAYER', '0000-1111-2222', 'TEST-PID')) {
+                Assert-True (-not $text.Contains($marker)) 'Displayed/copied payload diagnostics must not contain player data.'
+            }
+        }
+    } finally {
+        $env:MPH_LOG_RAW_PAYLOAD = $savedRaw
+    }
 
     Write-Host 'RESULT: SUCCESS'
 } finally {

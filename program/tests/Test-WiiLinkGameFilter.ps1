@@ -97,4 +97,27 @@ $source = Get-Content -LiteralPath (Join-Path $programDir 'lib\WiiLinkSource.ps1
 Assert-True ($source -match "api/stats\?game=mprimeds") 'Browser startup page must be game-filtered.'
 Assert-True ($source -match 'Add-WiiLinkGameQuery') 'Both transport paths must share the query builder.'
 
+Write-Host '== Malformed responses do not copy parser excerpts into diagnostics =='
+$oldRaw = $env:MPH_LOG_RAW_PAYLOAD
+try {
+    $env:MPH_LOG_RAW_PAYLOAD = $null
+    function Get-WiiLinkPayload {
+        param([string]$Transport, [string]$Url, [string]$Ua, [int]$BrowserPort, $LogQueue)
+        if ($Url -match ('/' + $script:badPart + '\?')) {
+            return New-TestPayload -Text '{"SYNTHETIC-PRIVATE-KEY": nope}'
+        }
+        if ($Url -match '/stats') { return New-TestPayload -Text '{"online":1,"active":0,"groups":0}' }
+        return New-TestPayload -Text '[]'
+    }
+    foreach ($script:badPart in @('stats', 'groups')) {
+        $queue = [System.Collections.Queue]::new()
+        $bad = Get-WiiLinkData -Game 'mprimeds' -Transport direct -LogQueue $queue
+        Assert-True (-not $bad.ok) 'Invalid JSON must remain an error.'
+        Assert-True ($bad.error -ceq "Invalid WiiLink $script:badPart response.") 'The error should name only the response section.'
+        Assert-True (-not (($queue.ToArray() | ConvertTo-Json -Compress).Contains('SYNTHETIC-PRIVATE-KEY'))) 'Parser errors must not echo response data.'
+    }
+} finally {
+    $env:MPH_LOG_RAW_PAYLOAD = $oldRaw
+}
+
 Write-Host 'RESULT: SUCCESS'

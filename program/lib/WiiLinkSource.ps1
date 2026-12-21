@@ -102,7 +102,7 @@ function ConvertFrom-WiiLinkGroupsJson {
         [string]$DefaultGame = ''
     )
 
-    $root = $Json | ConvertFrom-Json
+    $root = $Json | ConvertFrom-Json -ErrorAction Stop
     $groups = New-Object System.Collections.ArrayList
     if ($null -eq $root) {
         Write-WiiLinkDiagnostic $LogQueue 'DEBUG' 'JSON' 'groups rootShape=null; normalizedCount=0'
@@ -266,6 +266,7 @@ function Get-WiiLinkData {
     Write-WiiLinkDiagnostic $LogQueue 'INFO' 'START' ("Update started; game={0}; transport={1}; filteredApi=true" -f $Game, $Transport)
     Write-WiiLinkDiagnostic $LogQueue 'DEBUG' 'ENV' ("PowerShell={0}; OS={1}; TLS={2}; browserPort={3}; proxySetting={4}" -f $PSVersionTable.PSVersion, [Environment]::OSVersion.VersionString, [Net.ServicePointManager]::SecurityProtocol, $BrowserPort, $result.diagnostics.proxySetting)
 
+    $responseSection = $null
     try {
         Write-WiiLinkDiagnostic $LogQueue 'INFO' 'HTTP' ("Requesting stats API via {0}; game={1}" -f $Transport, $Game)
         $watch = [Diagnostics.Stopwatch]::StartNew()
@@ -285,8 +286,9 @@ function Get-WiiLinkData {
         Write-WiiLinkDiagnostic $LogQueue 'DEBUG' 'HTTP' ("groups Content-Type={0}; proxy={1}; timeoutSec={2}" -f $groupsPayload.contentType, $groupsPayload.proxy, $groupsPayload.timeoutSec)
         Write-MphPayloadLog -LogQueue $LogQueue -Source 'WiiLink' -Name 'groups.raw.json' -Content $groupsPayload.text -ContentType $groupsPayload.contentType
 
+        $responseSection = 'stats'
         Write-WiiLinkDiagnostic $LogQueue 'INFO' 'JSON' 'Parsing stats JSON'
-        $s = $statsPayload.text | ConvertFrom-Json
+        $s = $statsPayload.text | ConvertFrom-Json -ErrorAction Stop
         $statsProps = @($s.PSObject.Properties)
         $statsGame = $statsProps | Where-Object { ([string]$_.Name).Trim().ToLowerInvariant() -eq $Game.Trim().ToLowerInvariant() } | Select-Object -First 1
         $sv = $null
@@ -317,9 +319,10 @@ function Get-WiiLinkData {
             }
             Write-WiiLinkDiagnostic $LogQueue 'INFO' 'STATS' ("shape={0}; online={1}; active={2}; groups={3}" -f $statsShape, $result.stats.online, $result.stats.active, $result.stats.groups)
         } else {
-            Write-WiiLinkDiagnostic $LogQueue 'WARN' 'STATS' ("Game stats not found; expected={0}; available={1}" -f $Game, (($statsProps.Name | Select-Object -First 30) -join ','))
+            Write-WiiLinkDiagnostic $LogQueue 'WARN' 'STATS' ("Game stats not found; expected={0}; properties={1}" -f $Game, $statsProps.Count)
         }
 
+        $responseSection = 'groups'
         Write-WiiLinkDiagnostic $LogQueue 'INFO' 'JSON' 'Parsing and normalizing groups JSON'
         $all = @(ConvertFrom-WiiLinkGroupsJson -Json ([string]$groupsPayload.text) -LogQueue $LogQueue -DefaultGame $Game)
         $availableGames = @($all | ForEach-Object {
@@ -327,7 +330,7 @@ function Get-WiiLinkData {
                 if ($groupGame) { $groupGame }
             } | Sort-Object -Unique)
         $result.diagnostics.availableGames = $availableGames
-        Write-WiiLinkDiagnostic $LogQueue 'DEBUG' 'JSON' ("groups normalizedCount={0}; gameIds={1}" -f $all.Count, ($availableGames -join ','))
+        Write-WiiLinkDiagnostic $LogQueue 'DEBUG' 'JSON' ("groups normalizedCount={0}; gameCount={1}" -f $all.Count, $availableGames.Count)
 
         $gameNorm = $Game.Trim().ToLowerInvariant()
         $matched = @($all | Where-Object {
@@ -352,12 +355,12 @@ function Get-WiiLinkData {
             $playerItems = @()
             if ($null -ne $playersValue) {
                 if ($playersValue -is [System.Array]) {
-                    Write-WiiLinkDiagnostic $LogQueue 'DEBUG' 'PLAYERS' ("room={0}; playersShape=array; count={1}" -f $roomId, @($playersValue).Count)
+                    Write-WiiLinkDiagnostic $LogQueue 'DEBUG' 'PLAYERS' ("playersShape=array; count={0}" -f @($playersValue).Count)
                     $idx = 0
                     foreach ($p in @($playersValue)) { $playerItems += @{ Key = [string]$idx; Value = $p }; $idx++ }
                 } else {
                     $props = @($playersValue.PSObject.Properties | Sort-Object { try { [int]$_.Name } catch { [int]::MaxValue } })
-                    Write-WiiLinkDiagnostic $LogQueue 'DEBUG' 'PLAYERS' ("room={0}; playersShape=object; count={1}" -f $roomId, $props.Count)
+                    Write-WiiLinkDiagnostic $LogQueue 'DEBUG' 'PLAYERS' ("playersShape=object; count={0}" -f $props.Count)
                     foreach ($pp in $props) { $playerItems += @{ Key = [string]$pp.Name; Value = $pp.Value } }
                 }
             }
@@ -385,7 +388,7 @@ function Get-WiiLinkData {
         $result.diagnostics.players = $totalPlayers
         if ($result.stats.groups -gt 0 -and $rooms.Count -eq 0) {
             $result.state = 'partial'; $result.ok = $true
-            Write-WiiLinkDiagnostic $LogQueue 'WARN' 'VERIFY' ("stats groups={0}, but parsed rooms=0; availableGames={1}" -f $result.stats.groups, ($availableGames -join ','))
+            Write-WiiLinkDiagnostic $LogQueue 'WARN' 'VERIFY' ("stats groups={0}, but parsed rooms=0; gameCount={1}" -f $result.stats.groups, $availableGames.Count)
         } elseif ($rooms.Count -eq 0 -and $result.stats.online -eq 0 -and $result.stats.active -eq 0 -and $result.stats.groups -eq 0) {
             $result.state = 'empty'; $result.ok = $true
             Write-WiiLinkDiagnostic $LogQueue 'INFO' 'VERIFY' 'No online rooms or players reported'
@@ -394,8 +397,10 @@ function Get-WiiLinkData {
             Write-WiiLinkDiagnostic $LogQueue 'INFO' 'VERIFY' ("rooms={0}; players={1}; consistency=ok" -f $rooms.Count, $totalPlayers)
         }
     } catch {
-        $result.state = 'error'; $result.error = $_.Exception.Message
-        Write-WiiLinkDiagnostic $LogQueue 'ERROR' 'EXCEPTION' ("{0}: {1}" -f $_.Exception.GetType().FullName, $_.Exception.Message)
+        $result.state = 'error'
+        # JSON and type-conversion exceptions can quote response keys and player data.
+        $result.error = if ($responseSection) { "Invalid WiiLink ${responseSection} response." } else { $_.Exception.Message }
+        Write-WiiLinkDiagnostic $LogQueue 'ERROR' 'EXCEPTION' ("{0}: {1}" -f $_.Exception.GetType().FullName, $result.error)
     } finally {
         $sw.Stop()
         Write-WiiLinkDiagnostic $LogQueue 'INFO' 'END' ("Update finished; state={0}; transport={1}; elapsedMs={2}" -f $result.state, $Transport, $sw.ElapsedMilliseconds)
